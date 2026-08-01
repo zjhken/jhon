@@ -610,6 +610,100 @@ class JhonTest {
         assertEquals(original, roundTrip);
     }
 
+    // ====================================================================================
+    // UTF-8 serialization
+    // ====================================================================================
+
+    @Test
+    @DisplayName("compact serialize UTF-8 value")
+    void compactSerializeUTF8Value() {
+        // "证件照.jpg" is 13 bytes; byte index 7 sits inside the 3-byte char 照,
+        // which previously triggered a chunk-boundary corruption bug in Rust.
+        assertEquals("file=\"证件照.jpg\"", Jhon.serialize(obj("file", "证件照.jpg")));
+    }
+
+    @Test
+    @DisplayName("compact serialize UTF-8 key")
+    void compactSerializeUTF8Key() {
+        assertEquals("日本語=\"value\"", Jhon.serialize(obj("日本語", "value")));
+    }
+
+    @Test
+    @DisplayName("compact serialize emoji (4-byte UTF-8)")
+    void compactSerializeEmoji() {
+        assertEquals("emoji=\"🎉\"", Jhon.serialize(obj("emoji", "🎉")));
+    }
+
+    @Test
+    @DisplayName("pretty serialize deeply nested mixed structure with UTF-8")
+    void prettySerializeDeeplyNestedUTF8() {
+        // Pinned cross-impl variant of prettySerializeDeeplyNested with
+        // multi-byte UTF-8 strings inline. Verifies byte-level output across impls.
+        java.util.ArrayList<Object> b1Only = new java.util.ArrayList<>();
+        b1Only.add("c1");
+        java.util.ArrayList<Object> b1WithObj = new java.util.ArrayList<>();
+        b1WithObj.add("c1");
+        b1WithObj.add(obj("d1", "证件照.jpg"));
+
+        java.util.ArrayList<Object> a1 = new java.util.ArrayList<>();
+        a1.add(obj("b1", new java.util.ArrayList<>(b1Only)));
+        a1.add(obj("b1", new java.util.ArrayList<>(b1WithObj)));
+        a1.add(obj("b1", new java.util.ArrayList<>(b1Only)));
+        a1.add(obj("b1", new java.util.ArrayList<>(b1Only)));
+        a1.add(obj("b1", new java.util.ArrayList<>(b1Only)));
+        a1.add(obj("b1", new java.util.ArrayList<>(b1Only)));
+
+        java.util.ArrayList<Object> c4arr = new java.util.ArrayList<>();
+        c4arr.add("d1");
+        c4arr.add("d3");
+        java.util.ArrayList<Object> a3inner = new java.util.ArrayList<>();
+        a3inner.add("b4");
+        a3inner.add("b5");
+        a3inner.add("b6");
+        a3inner.add(obj("c4", c4arr));
+        java.util.ArrayList<Object> a3 = new java.util.ArrayList<>();
+        a3.add(a3inner);
+
+        Object value = obj(
+                "a1", a1,
+                "a2", obj("b2", obj(
+                        "c2", obj("d2", "hahaha"),
+                        "c3", obj("d3", "hohohoh"))),
+                "a3", a3);
+        assertEquals(
+                "a1 = [\n" +
+                        "\t{ b1 = [ \"c1\" ] }\n" +
+                        "\t{ b1 = [ \"c1\", { d1 = \"证件照.jpg\" } ] }\n" +
+                        "\t{ b1 = [ \"c1\" ] }\n" +
+                        "\t{ b1 = [ \"c1\" ] }\n" +
+                        "\t{ b1 = [ \"c1\" ] }\n" +
+                        "\t{ b1 = [ \"c1\" ] }\n" +
+                        "]\n" +
+                        "a2 = {\n" +
+                        "\tb2 = {\n" +
+                        "\t\tc2 = { d2 = \"hahaha\" }\n" +
+                        "\t\tc3 = { d3 = \"hohohoh\" }\n" +
+                        "\t}\n" +
+                        "}\n" +
+                        "a3 = [\n" +
+                        "\t[\n" +
+                        "\t\t\"b4\", \"b5\", \"b6\", { c4 = [ \"d1\", \"d3\" ] }\n" +
+                        "\t]\n" +
+                        "]",
+                Jhon.serializePretty(value, "\t", 44));
+    }
+
+    @Test
+    @DisplayName("round trip UTF-8 preserves value")
+    void roundTripUTF8() throws Exception {
+        Object original = obj(
+                "name", "证件照.jpg",
+                "greeting", "こんにちは",
+                "emoji", "🎉🎊");
+        assertEquals(original, Jhon.parse(Jhon.serialize(original)));
+        assertEquals(original, Jhon.parse(Jhon.serializePretty(original, "  ")));
+    }
+
     @Test
     @DisplayName("hex/octal/binary serialize as decimal")
     void radixSerializeAsDecimal() throws Exception {

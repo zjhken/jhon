@@ -485,6 +485,68 @@ a3 = [
     const roundTrip = parse(serializePretty(original));
     expect(roundTrip).toEqual(original);
   });
+  test('compact serialize UTF-8 value', () => {
+    // "证件照.jpg" is 13 bytes; byte index 7 sits inside the 3-byte char 照,
+    // which previously triggered a chunk-boundary corruption bug in Rust.
+    expect(serialize({ file: '证件照.jpg' })).toBe(`file="证件照.jpg"`);
+  });
+  test('compact serialize UTF-8 key', () => {
+    expect(serialize({ 日本語: 'value' })).toBe(`日本語="value"`);
+  });
+  test('compact serialize emoji (4-byte UTF-8)', () => {
+    expect(serialize({ emoji: '🎉' })).toBe(`emoji="🎉"`);
+  });
+  test('pretty serialize deeply nested mixed structure with UTF-8', () => {
+    // Pinned cross-impl variant of the test above with multi-byte UTF-8
+    // strings inline. Verifies byte-level output across impls.
+    const value = {
+      a1: [
+        { b1: ['c1'] },
+        { b1: ['c1', { d1: '证件照.jpg' }] },
+        { b1: ['c1'] },
+        { b1: ['c1'] },
+        { b1: ['c1'] },
+        { b1: ['c1'] },
+      ],
+      a2: {
+        b2: {
+          c2: { d2: 'hahaha' },
+          c3: { d3: 'hohohoh' },
+        },
+      },
+      a3: [['b4', 'b5', 'b6', { c4: ['d1', 'd3'] }]],
+    };
+    const out = serializePretty(value, { indent: '\t', maxInlineWidth: 44 });
+    const expected = `a1 = [
+	{ b1 = [ "c1" ] }
+	{ b1 = [ "c1", { d1 = "证件照.jpg" } ] }
+	{ b1 = [ "c1" ] }
+	{ b1 = [ "c1" ] }
+	{ b1 = [ "c1" ] }
+	{ b1 = [ "c1" ] }
+]
+a2 = {
+	b2 = {
+		c2 = { d2 = "hahaha" }
+		c3 = { d3 = "hohohoh" }
+	}
+}
+a3 = [
+	[
+		"b4", "b5", "b6", { c4 = [ "d1", "d3" ] }
+	]
+]`;
+    expect(out).toBe(expected);
+  });
+  test('round trip UTF-8 preserves value', () => {
+    const original = {
+      name: '证件照.jpg',
+      greeting: 'こんにちは',
+      emoji: '🎉🎊',
+    };
+    expect(parse(serialize(original))).toEqual(original);
+    expect(parse(serializePretty(original))).toEqual(original);
+  });
   test('hex octal binary serialize as decimal', () => {
     expect(serialize({ hex: 0xff, oct: 0o777, bin: 0b1010 })).toBe(
       `hex=255,oct=511,bin=10`

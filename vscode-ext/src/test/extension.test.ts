@@ -85,6 +85,37 @@ port = 80`;
     expect(twice).toBe(once);
   });
 
+  test('pretty format deeply nested with UTF-8 inline strings', () => {
+    // Pinned cross-impl variant of the test above with multi-byte UTF-8 strings
+    // inline. "证件照.jpg" is 13 bytes; byte index 7 sits inside the 3-byte
+    // char 照, which previously triggered a chunk-boundary corruption bug.
+    const input = `a1=[{b1=["c1"]},{b1=["c1",{d1="证件照.jpg"}]},{b1=["c1"]},{b1=["c1"]},{b1=["c1"]},{b1=["c1"]}],a2={b2={c2={d2="hahaha"},c3={d3="hohohoh"}}},a3=[["b4","b5","b6",{c4=["d1","d3"]}]]`;
+    const out = serializeAstPretty(parseAst(input), { indent: '\t', maxInlineWidth: 44 });
+    expect(out).toBe(
+      [
+        'a1 = [',
+        '\t{ b1 = [ "c1" ] }',
+        '\t{ b1 = [ "c1", { d1 = "证件照.jpg" } ] }',
+        '\t{ b1 = [ "c1" ] }',
+        '\t{ b1 = [ "c1" ] }',
+        '\t{ b1 = [ "c1" ] }',
+        '\t{ b1 = [ "c1" ] }',
+        ']',
+        'a2 = {',
+        '\tb2 = {',
+        '\t\tc2 = { d2 = "hahaha" }',
+        '\t\tc3 = { d3 = "hohohoh" }',
+        '\t}',
+        '}',
+        'a3 = [',
+        '\t[',
+        '\t\t"b4", "b5", "b6", { c4 = [ "d1", "d3" ] }',
+        '\t]',
+        ']',
+      ].join('\n')
+    );
+  });
+
   test('pretty format preserves comments at multiple nesting depths', () => {
     // The vscode-ext formatter's headline feature is comment preservation.
     // Place comments at four positions: top-level leading, inline after a

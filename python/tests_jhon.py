@@ -545,6 +545,82 @@ def test_round_trip_pretty_preserves_value():
     assert parse(serialize_pretty(original)) == original
 
 
+# =============================================================================
+# UTF-8 serialization
+# =============================================================================
+
+
+def test_compact_serialize_utf8_value():
+    # "证件照.jpg" is 13 bytes; byte index 7 sits inside the 3-byte char 照,
+    # which previously triggered a chunk-boundary corruption bug in Rust.
+    assert serialize({"file": "证件照.jpg"}) == 'file="证件照.jpg"'
+
+
+def test_compact_serialize_utf8_key():
+    assert serialize({"日本語": "value"}) == '日本語="value"'
+
+
+def test_compact_serialize_emoji():
+    # 4-byte UTF-8 (U+1F389).
+    assert serialize({"emoji": "🎉"}) == 'emoji="🎉"'
+
+
+def test_pretty_serialize_deeply_nested_utf8():
+    # Pinned cross-impl variant of test_pretty_serialize_deeply_nested with
+    # multi-byte UTF-8 strings inline. Verifies byte-level output across impls.
+    value = {
+        "a1": [
+            {"b1": ["c1"]},
+            {"b1": ["c1", {"d1": "证件照.jpg"}]},
+            {"b1": ["c1"]},
+            {"b1": ["c1"]},
+            {"b1": ["c1"]},
+            {"b1": ["c1"]},
+        ],
+        "a2": {
+            "b2": {
+                "c2": {"d2": "hahaha"},
+                "c3": {"d3": "hohohoh"},
+            }
+        },
+        "a3": [
+            ["b4", "b5", "b6", {"c4": ["d1", "d3"]}],
+        ],
+    }
+    expected = (
+        'a1 = [\n'
+        '\t{ b1 = [ "c1" ] }\n'
+        '\t{ b1 = [ "c1", { d1 = "证件照.jpg" } ] }\n'
+        '\t{ b1 = [ "c1" ] }\n'
+        '\t{ b1 = [ "c1" ] }\n'
+        '\t{ b1 = [ "c1" ] }\n'
+        '\t{ b1 = [ "c1" ] }\n'
+        ']\n'
+        'a2 = {\n'
+        '\tb2 = {\n'
+        '\t\tc2 = { d2 = "hahaha" }\n'
+        '\t\tc3 = { d3 = "hohohoh" }\n'
+        '\t}\n'
+        '}\n'
+        'a3 = [\n'
+        '\t[\n'
+        '\t\t"b4", "b5", "b6", { c4 = [ "d1", "d3" ] }\n'
+        '\t]\n'
+        ']'
+    )
+    assert serialize_pretty(value, "\t", max_inline_width=44) == expected
+
+
+def test_round_trip_utf8():
+    original = {
+        "name": "证件照.jpg",
+        "greeting": "こんにちは",
+        "emoji": "🎉🎊",
+    }
+    assert parse(serialize(original)) == original
+    assert parse(serialize_pretty(original)) == original
+
+
 def test_hex_octal_binary_serialize_as_decimal():
     assert serialize({"hex": 0xFF, "oct": 0o777, "bin": 0b1010}) == (
         "hex=255,oct=511,bin=10"

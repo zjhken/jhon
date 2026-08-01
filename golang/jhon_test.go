@@ -909,6 +909,100 @@ func TestRoundTripCompactPreservesValue(t *testing.T) {
 	}
 }
 
+// ============================================================================
+// UTF-8 serialization
+// ============================================================================
+
+func TestCompactSerializeUTF8Value(t *testing.T) {
+	// "证件照.jpg" is 13 bytes; byte index 7 sits inside the 3-byte char 照,
+	// which previously triggered a chunk-boundary corruption bug in Rust.
+	got := SerializeWithOptions(Object{"file": "证件照.jpg"}, SerializeOptions{SortKeys: true})
+	if got != `file="证件照.jpg"` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCompactSerializeUTF8Key(t *testing.T) {
+	got := SerializeWithOptions(Object{"日本語": "value"}, SerializeOptions{SortKeys: true})
+	if got != `日本語="value"` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCompactSerializeEmoji(t *testing.T) {
+	// 4-byte UTF-8 (U+1F389).
+	got := SerializeWithOptions(Object{"emoji": "🎉"}, SerializeOptions{SortKeys: true})
+	if got != `emoji="🎉"` {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPrettySerializeDeeplyNestedUTF8(t *testing.T) {
+	// Pinned cross-impl variant of TestPrettySerializeDeeplyNested with
+	// multi-byte UTF-8 strings inline. Verifies byte-level output across impls.
+	b1Only := func() Array { return Array{"c1"} }
+	b1WithObj := func() Array {
+		return Array{"c1", Object{"d1": "证件照.jpg"}}
+	}
+	value := Object{
+		"a1": Array{
+			Object{"b1": b1Only()},
+			Object{"b1": b1WithObj()},
+			Object{"b1": b1Only()},
+			Object{"b1": b1Only()},
+			Object{"b1": b1Only()},
+			Object{"b1": b1Only()},
+		},
+		"a2": Object{
+			"b2": Object{
+				"c2": Object{"d2": "hahaha"},
+				"c3": Object{"d3": "hohohoh"},
+			},
+		},
+		"a3": Array{
+			Array{"b4", "b5", "b6", Object{"c4": Array{"d1", "d3"}}},
+		},
+	}
+	got := SerializeWithOptions(value, SerializeOptions{SortKeys: true, Indent: "\t", MaxInlineWidth: 44})
+	want := "a1 = [\n" +
+		"\t{ b1 = [ \"c1\" ] }\n" +
+		"\t{ b1 = [ \"c1\", { d1 = \"证件照.jpg\" } ] }\n" +
+		"\t{ b1 = [ \"c1\" ] }\n" +
+		"\t{ b1 = [ \"c1\" ] }\n" +
+		"\t{ b1 = [ \"c1\" ] }\n" +
+		"\t{ b1 = [ \"c1\" ] }\n" +
+		"]\n" +
+		"a2 = {\n" +
+		"\tb2 = {\n" +
+		"\t\tc2 = { d2 = \"hahaha\" }\n" +
+		"\t\tc3 = { d3 = \"hohohoh\" }\n" +
+		"\t}\n" +
+		"}\n" +
+		"a3 = [\n" +
+		"\t[\n" +
+		"\t\t\"b4\", \"b5\", \"b6\", { c4 = [ \"d1\", \"d3\" ] }\n" +
+		"\t]\n" +
+		"]"
+	if got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestRoundTripUTF8(t *testing.T) {
+	original := Object{
+		"name":     "证件照.jpg",
+		"greeting": "こんにちは",
+		"emoji":    "🎉🎊",
+	}
+	roundTrip, err := Parse(SerializeWithOptions(original, SerializeOptions{SortKeys: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(roundTrip, original) {
+		t.Fatalf("got %#v want %#v", roundTrip, original)
+	}
+}
+
 func TestHexOctalBinarySerializeAsDecimal(t *testing.T) {
 	got := SerializeWithOptions(
 		Object{"hex": int64(0xff), "oct": int64(0o777), "bin": int64(0b1010)},
