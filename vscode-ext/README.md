@@ -219,7 +219,7 @@ each release, so the steps below are only the account and CLI workflow.
 ### One-time setup
 
 1. **Create a publisher** at <https://marketplace.visualstudio.com/manage> — the ID must be
-   `JinhuiZhang` to match `package.json`. Sign in with the Microsoft account that owns the
+   `jinhui-zhang` to match `package.json`. Sign in with the Microsoft account that owns the
    extension.
 2. **Generate a Personal Access Token (PAT)** from Azure DevOps
    (<https://dev.azure.com> → User settings → *Personal access tokens* → *New Token*) with:
@@ -230,7 +230,7 @@ each release, so the steps below are only the account and CLI workflow.
 3. **Log in locally**:
 
    ```shell
-   vsce login JinhuiZhang
+   vsce login jinhui-zhang
    ```
 
    Paste the PAT when prompted. The login is cached for future publishes.
@@ -259,7 +259,7 @@ vsce publish major          # 2.1.1 → 3.0.0
 
 The `vscode:prepublish` hook runs `bun run compile` automatically before packaging, so no
 manual build step is needed. The new version appears within a few minutes on the
-[publisher management page](https://marketplace.visualstudio.com/manage/publishers/JinhuiZhang)
+[publisher management page](https://marketplace.visualstudio.com/manage/publishers/jinhui-zhang)
 and at the extension's Marketplace URL.
 
 ### Unpublish or remove a version
