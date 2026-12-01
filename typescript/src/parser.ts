@@ -103,6 +103,7 @@ export class Parser {
       const savedPos = this.pos;
       const savedLine = this.line;
       const savedColumn = this.column;
+      const savedCommentCount = this.comments.length;
       try {
         this.parseKey();
         this.skipWsAndComments();
@@ -110,9 +111,12 @@ export class Parser {
       } catch {
         // Not a valid key — fall through to array mode.
       }
+      // Rewind everything the probe consumed, including comment tokens —
+      // otherwise comments between a key and `=` are recorded twice.
       this.pos = savedPos;
       this.line = savedLine;
       this.column = savedColumn;
+      this.comments.length = savedCommentCount;
     }
 
     const body = objectMode ? this.parseJhonObject() : this.parseJhonArray();

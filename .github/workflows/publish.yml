@@ -1,0 +1,34 @@
+name: Publish VS Code extension
+
+on: workflow_dispatch
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Build JHON parser
+        working-directory: typescript
+        run: |
+          bun install
+          bun run build
+
+      - name: Package VS Code extension
+        working-directory: vscode-ext
+        run: |
+          bun install --frozen-lockfile
+          npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out jhon.vsix
+
+      - name: Publish to Visual Studio Marketplace
+        working-directory: vscode-ext
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath jhon.vsix

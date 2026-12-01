@@ -156,6 +156,57 @@ port = 80`;
     const reformatted = serializeAstPretty(parseAst(out), { indent: '  ' });
     expect(reformatted).toBe(out);
   });
+
+  test('pretty format with the extension default options preserves comments', () => {
+    // Mirrors readPrettyOptions() defaults: tab indent, maxInlineWidth 44.
+    // The test above leaves maxInlineWidth unset; with it set, the serializer
+    // takes a different (inline-short) path, which used to drop every comment.
+    const opts = { indent: '\t', maxInlineWidth: 44 };
+    const input = [
+      '// top-level header',
+      'a1 = [',
+      '  {',
+      '    b1 = ["c1"]  // first array element',
+      '  }',
+      '  // lead before second object',
+      '  {',
+      '    b1 = [',
+      '      "c1"',
+      '      {',
+      '        d1 = 4  /* deep inline block */',
+      '      }',
+      '    ]',
+      '  }',
+      ']',
+      'a2 = { b2 = { c2 = { d2 = "hahaha" } } }',
+      'a3 = [ "b4", "b5" ]  // short array',
+      '// trailing footer',
+    ].join('\n');
+    const out = serializeAstPretty(parseAst(input), opts);
+    expect(out).toBe(
+      [
+        '// top-level header',
+        'a1 = [',
+        '\t{',
+        '\t\tb1 = [ "c1" ] // first array element',
+        '\t}',
+        '\t// lead before second object',
+        '\t{',
+        '\t\tb1 = [',
+        '\t\t\t"c1"',
+        '\t\t\t{',
+        '\t\t\t\td1 = 4 /* deep inline block */',
+        '\t\t\t}',
+        '\t\t]',
+        '\t}',
+        ']',
+        'a2 = { b2 = { c2 = { d2 = "hahaha" } } }',
+        'a3 = [ "b4", "b5" ] // short array',
+        '// trailing footer',
+      ].join('\n')
+    );
+    expect(serializeAstPretty(parseAst(out), opts)).toBe(out);
+  });
 });
 
 describe('extension integration: compact format', () => {

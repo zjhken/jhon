@@ -7,6 +7,7 @@ import {
 import type {
   AstArray,
   AstDocument,
+  AstKey,
   AstNode,
   AstObject,
   AstProperty,
@@ -77,8 +78,13 @@ interface CompactCtx {
 }
 
 function emitCompactDocument(doc: AstDocument, ctx: CompactCtx): void {
-  // Leading doc comments → emitted as block comments before content.
-  for (const c of doc.leadingComments) emitCompactLeadingComment(c, ctx);
+  // Leading comments (on the document or the body node) → inline block
+  // comments before the content.
+  const leading = [...doc.leadingComments, ...doc.body.leadingComments];
+  if (leading.length > 0) {
+    emitCompactCommentList(leading, ctx);
+    ctx.out += ' ';
+  }
   emitCompactValue(doc.body, ctx, { isTopLevel: true, inArray: false });
   // Trailing doc comments → after content with separator.
   for (const c of doc.trailingComments) {
@@ -92,17 +98,16 @@ interface CompactPos {
   inArray: boolean;
 }
 
+// In compact (single-line) form the parser attaches every comment between
+// two items to the end of the previous item, and every comment between a key
+// and its value to the key. Comments are emitted in exactly those positions
+// so that formatting the output again is a no-op.
+
 function emitCompactValue(
   node: AstValue | AstObject | AstArray,
   ctx: CompactCtx,
   pos: CompactPos
 ): void {
-  // Leading comments emitted inline as block comments.
-  for (const c of node.leadingComments) {
-    emitCompactInlineComment(c, ctx);
-    ctx.out += ' ';
-  }
-
   switch (node.kind) {
     case 'object':
       emitCompactObject(node, ctx, pos);
@@ -138,35 +143,80 @@ function emitCompactObject(
   ctx: CompactCtx,
   pos: CompactPos
 ): void {
-  const props = ctx.sortKeys
-    ? [...obj.properties].sort((a, b) => a.key.value.localeCompare(b.key.value))
-    : obj.properties;
+  const props = sortedProps(obj.properties, ctx.sortKeys);
+  const needsBraces = !pos.isTopLevel || pos.inArray;
 
   if (props.length === 0) {
     // Empty object: nothing at top level (bare form), `{}` when nested/in array.
-    if (pos.isTopLevel && !pos.inArray) {
-      // emit nothing
-    } else {
-      ctx.out += '{}';
+    if (needsBraces) {
+      ctx.out += '{';
+      if (obj.innerComments.length > 0) {
+        ctx.out += ' ';
+        emitCompactCommentList(obj.innerComments, ctx);
+        ctx.out += ' ';
+      }
+      ctx.out += '}';
     }
     return;
   }
 
-  const needsBraces = !pos.isTopLevel || pos.inArray;
   if (needsBraces) ctx.out += '{';
 
-  let first = true;
-  for (const prop of props) {
-    if (!first) ctx.out += ',';
-    first = false;
-    emitCompactProperty(prop, ctx);
+  emitCompactItems(ctx, props, (prop) => [
+    ...prop.leadingComments,
+    ...prop.key.leadingComments,
+  ], (prop) => emitCompactProperty(prop, ctx));
+
+  // Comments after the last property (EOF comments at top level).
+  if (obj.innerComments.length > 0) {
+    ctx.out += ' ';
+    emitCompactCommentList(obj.innerComments, ctx);
   }
 
   if (needsBraces) ctx.out += '}';
 }
 
+/**
+ * Emit comma-separated items. An item's leading comments go right before
+ * the separating comma (i.e. they trail the previous item); the first item's
+ * leading comments go before the item itself.
+ */
+function emitCompactItems<T>(
+  ctx: CompactCtx,
+  items: T[],
+  leadingOf: (item: T) => CommentToken[],
+  emitItem: (item: T) => void
+): void {
+  let first = true;
+  for (const item of items) {
+    const leading = leadingOf(item);
+    if (first) {
+      if (leading.length > 0) {
+        emitCompactCommentList(leading, ctx);
+        ctx.out += ' ';
+      }
+    } else {
+      if (leading.length > 0) {
+        ctx.out += ' ';
+        emitCompactCommentList(leading, ctx);
+      }
+      ctx.out += ',';
+    }
+    first = false;
+    emitItem(item);
+  }
+}
+
 function emitCompactProperty(prop: AstProperty, ctx: CompactCtx): void {
   ctx.out += serializeKey(prop.key.value);
+  // Comments between the key and `=`: trailing the key, or leading a value
+  // that sits on its own line in the source.
+  const afterKey = [...prop.key.trailingComments, ...prop.value.leadingComments];
+  if (afterKey.length > 0) {
+    ctx.out += ' ';
+    emitCompactCommentList(afterKey, ctx);
+    ctx.out += ' ';
+  }
   ctx.out += '=';
   emitCompactValue(prop.value, ctx, { isTopLevel: false, inArray: false });
   for (const c of prop.trailingComments) {
@@ -175,20 +225,42 @@ function emitCompactProperty(prop: AstProperty, ctx: CompactCtx): void {
   }
 }
 
+/** Space-separated inline block comments. */
+function emitCompactCommentList(comments: CommentToken[], ctx: CompactCtx): void {
+  let first = true;
+  for (const c of comments) {
+    if (!first) ctx.out += ' ';
+    first = false;
+    emitCompactInlineComment(c, ctx);
+  }
+}
+
 function emitCompactArray(arr: AstArray, ctx: CompactCtx, pos: CompactPos): void {
   if (arr.elements.length === 0) {
-    // Top-level empty array → empty string (the "Empty" form).
-    // Nested empty array → "[]".
-    if (!pos.isTopLevel) ctx.out += '[]';
+    // Top-level empty array → empty string (the "Empty" form), unless it holds
+    // comments. Nested empty array → "[]".
+    if (!pos.isTopLevel) ctx.out += '[';
+    if (arr.innerComments.length > 0) {
+      if (!pos.isTopLevel) ctx.out += ' ';
+      emitCompactCommentList(arr.innerComments, ctx);
+      if (!pos.isTopLevel) ctx.out += ' ';
+    }
+    if (!pos.isTopLevel) ctx.out += ']';
     return;
   }
   // Top-level non-empty array → bare (no surrounding []).
   if (!pos.isTopLevel) ctx.out += '[';
-  let first = true;
-  for (const el of arr.elements) {
-    if (!first) ctx.out += ',';
-    first = false;
-    emitCompactValue(el, ctx, { isTopLevel: false, inArray: true });
+
+  emitCompactItems(
+    ctx,
+    arr.elements,
+    (el) => el.leadingComments,
+    (el) => emitCompactValue(el, ctx, { isTopLevel: false, inArray: true })
+  );
+
+  if (arr.innerComments.length > 0) {
+    ctx.out += ' ';
+    emitCompactCommentList(arr.innerComments, ctx);
   }
   if (!pos.isTopLevel) ctx.out += ']';
 }
@@ -201,12 +273,6 @@ function emitCompactString(s: AstString, ctx: CompactCtx): void {
     return;
   }
   ctx.out += '"' + escapeString(s.value) + '"';
-}
-
-function emitCompactLeadingComment(c: CommentToken, ctx: CompactCtx): void {
-  // In compact mode, line comments become block comments so output stays on
-  // one line.
-  emitCompactInlineComment(c, ctx);
 }
 
 function emitCompactInlineComment(c: CommentToken, ctx: CompactCtx): void {
@@ -230,15 +296,17 @@ interface PrettyCtx {
   out: string;
 }
 
-function indentStr(ctx: PrettyCtx, depth: number): string {
+/** The slice of a serializer context the comment helpers need. */
+type EmitCtx = { indent: string; out: string };
+
+function indentStr(ctx: EmitCtx, depth: number): string {
   return ctx.indent.repeat(depth);
 }
 
 function emitPrettyDocument(doc: AstDocument, ctx: PrettyCtx): void {
-  emitLeadingComments(doc.leadingComments, ctx, 0);
-  // File-leading comments may also land on the body node (e.g. before any
-  // property in a top-level object). Emit those too.
-  emitLeadingComments(doc.body.leadingComments, ctx, 0);
+  // File-leading comments may land on the document or on the body node
+  // (e.g. before the first property of a top-level object).
+  emitOwnLineComments([...doc.leadingComments, ...doc.body.leadingComments], ctx, '');
 
   const body = doc.body;
   switch (body.kind) {
@@ -247,9 +315,7 @@ function emitPrettyDocument(doc: AstDocument, ctx: PrettyCtx): void {
       break;
     case 'array':
       // Top-level array: empty → nothing; non-empty → bare (no surrounding []).
-      if (body.elements.length === 0) {
-        // emit nothing (the "Empty" form)
-      } else {
+      if (body.elements.length > 0 || body.innerComments.length > 0) {
         emitPrettyTopArray(body, ctx);
       }
       break;
@@ -263,19 +329,7 @@ function emitPrettyDocument(doc: AstDocument, ctx: PrettyCtx): void {
   }
 
   // Body trailing + doc trailing.
-  if (doc.body.trailingComments.length > 0) {
-    ctx.out += '\n';
-    for (const c of doc.body.trailingComments) {
-      ctx.out += prettyCommentLine(c) + '\n';
-    }
-  }
-  if (doc.trailingComments.length > 0) {
-    if (!ctx.out.endsWith('\n')) ctx.out += '\n';
-    for (const c of doc.trailingComments) {
-      ctx.out += prettyCommentLine(c) + '\n';
-    }
-    ctx.out = ctx.out.slice(0, -1);
-  }
+  emitOwnLineComments([...doc.body.trailingComments, ...doc.trailingComments], ctx, '');
 }
 
 /**
@@ -284,17 +338,12 @@ function emitPrettyDocument(doc: AstDocument, ctx: PrettyCtx): void {
  * elements, not the implicit top-level form.
  */
 function emitPrettyTopArray(arr: AstArray, ctx: PrettyCtx): void {
-  let first = true;
   for (const el of arr.elements) {
-    if (!first) ctx.out += '\n';
-    first = false;
-
-    emitLeadingComments(el.leadingComments, ctx, 0);
+    emitOwnLineComments(el.leadingComments, ctx, '');
+    if (ctx.out.length > 0) ctx.out += '\n';
 
     if (el.kind === 'object') {
       // Object element: braces required, body at indent 1, no leading indent.
-      // Reuse emitPrettyObject with inArray=true at depth=-1 conceptually;
-      // emit inline to control indentation precisely.
       emitPrettyTopArrayObject(el, ctx);
     } else {
       emitPrettyValue(el, ctx, 0);
@@ -302,28 +351,25 @@ function emitPrettyTopArray(arr: AstArray, ctx: PrettyCtx): void {
 
     emitInlineTrailingComments(el.trailingComments, ctx);
   }
+
+  emitOwnLineComments(arr.innerComments, ctx, '');
 }
 
 /** Helper for emitPrettyTopArray: emit an object element at column 0. */
 function emitPrettyTopArrayObject(obj: AstObject, ctx: PrettyCtx): void {
-  const props = ctx.sortKeys
-    ? [...obj.properties].sort((a, b) => a.key.value.localeCompare(b.key.value))
-    : obj.properties;
+  const props = sortedProps(obj.properties, ctx.sortKeys);
+  const pad = indentStr(ctx, 1);
 
   if (props.length === 0) {
     ctx.out += '{}';
     return;
   }
 
-  ctx.out += '{\n';
-  let first = true;
+  ctx.out += '{';
   for (const prop of props) {
-    if (!first) ctx.out += '\n';
-    first = false;
-    ctx.out += indentStr(ctx, 1);
-    ctx.out += serializeKey(prop.key.value) + ' = ';
-    emitPrettyValue(prop.value, ctx, 1);
+    emitPropertyLine(prop, ctx, pad, (v) => emitPrettyValue(v, ctx, 1));
   }
+  emitOwnLineComments(obj.innerComments, ctx, pad);
   ctx.out += '\n}';
 }
 
@@ -333,47 +379,17 @@ function emitPrettyTopArrayObject(obj: AstObject, ctx: PrettyCtx): void {
  * emitPrettyObject/emitPrettyArray at depth ≥ 1.
  */
 function emitPrettyTopObject(obj: AstObject, ctx: PrettyCtx): void {
-  const props = ctx.sortKeys
-    ? [...obj.properties].sort((a, b) => a.key.value.localeCompare(b.key.value))
-    : obj.properties;
+  const props = sortedProps(obj.properties, ctx.sortKeys);
 
   if (props.length === 0) {
     return; // SPEC §2 "Empty" form
   }
 
-  let first = true;
   for (const prop of props) {
-    if (!first) ctx.out += '\n';
-    first = false;
-
-    // Leading comments on their own lines at column 0.
-    for (const c of prop.leadingComments) {
-      ctx.out += prettyCommentLine(c) + '\n';
-    }
-    for (const c of prop.key.leadingComments) {
-      ctx.out += prettyCommentLine(c) + '\n';
-    }
-
-    ctx.out += serializeKey(prop.key.value);
-    emitInlineTrailingComments(prop.key.trailingComments, ctx);
-    ctx.out += ' = ';
-
-    if (prop.value.leadingComments.length > 0) {
-      ctx.out = ctx.out.slice(0, -3);
-      ctx.out += '= ';
-      emitInlineLeadingBeforeValue(prop.value.leadingComments, ctx);
-    }
-
-    emitPrettyValue(prop.value, ctx, 0);
-    emitInlineTrailingComments(prop.value.trailingComments, ctx);
-    emitInlineTrailingComments(prop.trailingComments, ctx);
+    emitPropertyLine(prop, ctx, '', (v) => emitPrettyValue(v, ctx, 0));
   }
 
-  // Inner comments at column 0.
-  for (const c of obj.innerComments) {
-    ctx.out += '\n';
-    ctx.out += prettyCommentLine(c);
-  }
+  emitOwnLineComments(obj.innerComments, ctx, '');
 }
 
 function emitPrettyValue(
@@ -408,123 +424,49 @@ function emitPrettyObject(
   ctx: PrettyCtx,
   depth: number
 ): void {
-  const props = ctx.sortKeys
-    ? [...obj.properties].sort((a, b) => a.key.value.localeCompare(b.key.value))
-    : obj.properties;
-
-  // This function only handles nested objects (depth > 0). Top-level objects
-  // go through `emitPrettyTopObject` (no surrounding braces, keys at column 0).
+  const props = sortedProps(obj.properties, ctx.sortKeys);
   // Convention: depth = "this value's outer indent level". Keys land at
   // depth+1 indents, closing brace at depth indents — symmetric.
+  const pad = indentStr(ctx, depth + 1);
 
-  if (props.length === 0) {
-    if (obj.innerComments.length > 0) {
-      ctx.out += '{';
-      ctx.out += '\n';
-      for (const c of obj.innerComments) {
-        ctx.out += indentStr(ctx, depth + 1);
-        emitPrettyLineComment(c, ctx);
-        ctx.out += '\n';
-      }
-      ctx.out += indentStr(ctx, depth);
-      ctx.out += '}';
-    } else {
-      ctx.out += '{}';
-    }
+  if (props.length === 0 && obj.innerComments.length === 0) {
+    ctx.out += '{}';
     return;
   }
 
-  ctx.out += '{\n';
-
-  let first = true;
+  ctx.out += '{';
   for (const prop of props) {
-    if (!first) ctx.out += '\n';
-    first = false;
-
-    const innerDepth = depth + 1;
-
-    // Leading comments above the property — each on its own line at innerDepth.
-    for (const c of prop.leadingComments) {
-      ctx.out += indentStr(ctx, innerDepth) + prettyCommentLine(c) + '\n';
-    }
-    for (const c of prop.key.leadingComments) {
-      ctx.out += indentStr(ctx, innerDepth) + prettyCommentLine(c) + '\n';
-    }
-
-    ctx.out += indentStr(ctx, innerDepth) + serializeKey(prop.key.value);
-
-    // Trailing comments on the key (e.g. `key /* hi */ = 1`) go inline.
-    emitInlineTrailingComments(prop.key.trailingComments, ctx);
-
-    ctx.out += ' = ';
-
-    // Leading comments for the value (block only — line comments can't be inline before value safely).
-    if (prop.value.leadingComments.length > 0) {
-      ctx.out = ctx.out.slice(0, -3); // remove ' = '
-      ctx.out += '= ';
-      emitInlineLeadingBeforeValue(prop.value.leadingComments, ctx);
-    }
-
-    emitPrettyValue(prop.value, ctx, depth + 1);
-
-    // Trailing comment for the property (inline).
-    emitInlineTrailingComments(prop.value.trailingComments, ctx);
-    emitInlineTrailingComments(prop.trailingComments, ctx);
+    emitPropertyLine(prop, ctx, pad, (v) => emitPrettyValue(v, ctx, depth + 1));
   }
-
-  // Inner comments (after last child) — emit at innerDepth on their own lines.
-  for (const c of obj.innerComments) {
-    ctx.out += '\n';
-    ctx.out += indentStr(ctx, depth + 1);
-    emitPrettyLineComment(c, ctx);
-  }
-
+  emitOwnLineComments(obj.innerComments, ctx, pad);
   ctx.out += '\n' + indentStr(ctx, depth) + '}';
 }
 
 function emitPrettyArray(arr: AstArray, ctx: PrettyCtx, depth: number): void {
-  if (arr.elements.length === 0) {
-    if (arr.innerComments.length > 0) {
-      ctx.out += '[\n';
-      for (const c of arr.innerComments) {
-        ctx.out += indentStr(ctx, depth + 1);
-        emitPrettyLineComment(c, ctx);
-        ctx.out += '\n';
-      }
-      ctx.out += indentStr(ctx, depth) + ']';
-    } else {
-      ctx.out += '[]';
-    }
+  const pad = indentStr(ctx, depth + 1);
+
+  if (arr.elements.length === 0 && arr.innerComments.length === 0) {
+    ctx.out += '[]';
     return;
   }
 
-  ctx.out += '[\n';
-
-  let first = true;
+  ctx.out += '[';
   for (const el of arr.elements) {
-    if (!first) ctx.out += '\n';
-    first = false;
-
-    // Leading comments above the element — each on its own line at depth+1.
-    for (const c of el.leadingComments) {
-      ctx.out += indentStr(ctx, depth + 1) + prettyCommentLine(c) + '\n';
-    }
-
-    // Element line at depth+1; emitPrettyValue emits inline (objects put `{`
-    // right after this indent push, arrays put `[`, scalars just emit).
-    ctx.out += indentStr(ctx, depth + 1);
+    emitOwnLineComments(el.leadingComments, ctx, pad);
+    // emitPrettyValue emits inline (objects put `{` right after this indent
+    // push, arrays put `[`, scalars just emit).
+    ctx.out += '\n' + pad;
     emitPrettyValue(el, ctx, depth + 1);
-
     emitInlineTrailingComments(el.trailingComments, ctx);
   }
-
-  for (const c of arr.innerComments) {
-    ctx.out += '\n';
-    ctx.out += indentStr(ctx, depth + 1);
-    emitPrettyLineComment(c, ctx);
-  }
-
+  emitOwnLineComments(arr.innerComments, ctx, pad);
   ctx.out += '\n' + indentStr(ctx, depth) + ']';
+}
+
+function sortedProps(props: AstProperty[], sortKeys: boolean): AstProperty[] {
+  return sortKeys
+    ? [...props].sort((a, b) => a.key.value.localeCompare(b.key.value))
+    : props;
 }
 
 function prettyString(s: AstString): string {
@@ -535,60 +477,68 @@ function prettyString(s: AstString): string {
 }
 
 // ============================================================================
-// Comment emission helpers
+// Comment emission helpers (shared by the pretty and inline-pretty printers)
 // ============================================================================
 
-function emitLeadingComments(
+/**
+ * Emit comments as own lines at `pad`. Each line is preceded by a newline
+ * unless it starts the document.
+ */
+function emitOwnLineComments(
   comments: CommentToken[],
-  ctx: PrettyCtx,
-  depth: number
+  ctx: EmitCtx,
+  pad: string
 ): void {
-  if (comments.length === 0) return;
   for (const c of comments) {
-    ctx.out += prettyCommentLine(c);
-    ctx.out += '\n' + indentStr(ctx, depth);
+    if (ctx.out.length > 0) ctx.out += '\n';
+    ctx.out += pad + prettyCommentLine(c);
   }
-}
-
-function emitTrailingComments(
-  comments: CommentToken[],
-  ctx: PrettyCtx,
-  _depth: number
-): void {
-  if (comments.length === 0) return;
-  ctx.out += '\n';
-  for (const c of comments) {
-    ctx.out += prettyCommentLine(c);
-    ctx.out += '\n';
-  }
-  // Trim trailing newline so the result ends with the comment line.
-  ctx.out = ctx.out.slice(0, -1);
 }
 
 function emitInlineTrailingComments(
   comments: CommentToken[],
-  ctx: PrettyCtx
+  ctx: EmitCtx
 ): void {
   for (const c of comments) {
-    ctx.out += ' ';
-    ctx.out += prettyCommentLine(c);
+    ctx.out += ' ' + prettyCommentLine(c);
   }
 }
 
-function emitInlineLeadingBeforeValue(
-  comments: CommentToken[],
-  ctx: PrettyCtx
+/**
+ * Emit one `key = value` line at `pad`, including every comment attached to
+ * the property. Leading comments (on the property, its key, or its value) go
+ * on their own lines above; block comments trailing the key stay between the
+ * key and `=`; everything else trails the value. A line comment after the key
+ * is moved to the end of the line: inlining it before `=` would comment out
+ * the value.
+ */
+function emitPropertyLine(
+  prop: AstProperty,
+  ctx: EmitCtx,
+  pad: string,
+  emitValue: (value: AstValue) => void
 ): void {
-  // Rare case: block comment between `=` and value, on same line.
-  for (const c of comments) {
-    if (c.kind === 'block') {
-      ctx.out += '/* ' + c.text.trim() + ' */ ';
-    }
-  }
-}
+  const leading = [
+    ...prop.leadingComments,
+    ...prop.key.leadingComments,
+    ...prop.value.leadingComments,
+  ];
+  emitOwnLineComments(leading, ctx, pad);
+  if (ctx.out.length > 0) ctx.out += '\n';
 
-function emitPrettyLineComment(c: CommentToken, ctx: PrettyCtx): void {
-  ctx.out += prettyCommentLine(c);
+  const deferredLine: CommentToken[] = [];
+  ctx.out += pad + serializeKey(prop.key.value);
+  for (const c of prop.key.trailingComments) {
+    if (c.kind === 'line') deferredLine.push(c);
+    else ctx.out += ' ' + prettyCommentLine(c);
+  }
+  ctx.out += ' = ';
+  emitValue(prop.value);
+
+  emitInlineTrailingComments(
+    [...deferredLine, ...prop.value.trailingComments, ...prop.trailingComments],
+    ctx
+  );
 }
 
 function prettyCommentLine(c: CommentToken): string {
@@ -604,8 +554,9 @@ function prettyCommentLine(c: CommentToken): string {
 // Mirrors the Rust `render_pretty_inline` path: short containers render as
 // `{ k = v, ... }` / `[ a, b, ... ]` on a single line; medium containers use
 // a 3-line wrapper with joined children on one line; long containers expand
-// one child per line. Does not preserve comments — callers that need
-// comment preservation should leave `maxInlineWidth` unset.
+// one child per line. A container whose subtree holds any comment always
+// expands one child per line, since a `//` comment cannot share a line with
+// the code that follows it.
 // ============================================================================
 
 interface InlineCtx {
@@ -617,14 +568,14 @@ interface InlineCtx {
 
 function emitPrettyDocumentInline(doc: AstDocument, ctx: InlineCtx): void {
   const body = doc.body;
+  emitOwnLineComments([...doc.leadingComments, ...body.leadingComments], ctx, '');
+
   switch (body.kind) {
     case 'object':
       emitInlineTopObject(body, ctx);
       break;
     case 'array':
-      if (body.elements.length === 0) {
-        // Empty top-level array → empty string (SPEC §2 "Empty" form).
-      } else {
+      if (body.elements.length > 0 || body.innerComments.length > 0) {
         emitInlineTopArray(body, ctx);
       }
       break;
@@ -635,28 +586,27 @@ function emitPrettyDocumentInline(doc: AstDocument, ctx: InlineCtx): void {
       renderInlineValue(body, ctx, 0);
       break;
   }
+
+  emitOwnLineComments([...body.trailingComments, ...doc.trailingComments], ctx, '');
 }
 
 /** Top-level object: keys at column 0, no surrounding braces. */
 function emitInlineTopObject(obj: AstObject, ctx: InlineCtx): void {
-  const props = sortPropsIf(obj.properties, ctx.sortKeys);
-  let first = true;
-  for (const prop of props) {
-    if (!first) ctx.out += '\n';
-    first = false;
-    ctx.out += serializeKey(prop.key.value) + ' = ';
-    renderInlineValue(prop.value, ctx, 0);
+  for (const prop of sortedProps(obj.properties, ctx.sortKeys)) {
+    emitPropertyLine(prop, ctx, '', (v) => renderInlineValue(v, ctx, 0));
   }
+  emitOwnLineComments(obj.innerComments, ctx, '');
 }
 
 /** Top-level bare array: each element at column 0, no surrounding `[]`. */
 function emitInlineTopArray(arr: AstArray, ctx: InlineCtx): void {
-  let first = true;
   for (const el of arr.elements) {
-    if (!first) ctx.out += '\n';
-    first = false;
+    emitOwnLineComments(el.leadingComments, ctx, '');
+    if (ctx.out.length > 0) ctx.out += '\n';
     renderInlineValue(el, ctx, 0);
+    emitInlineTrailingComments(el.trailingComments, ctx);
   }
+  emitOwnLineComments(arr.innerComments, ctx, '');
 }
 
 function renderInlineValue(node: AstValue, ctx: InlineCtx, depth: number): void {
@@ -674,66 +624,85 @@ function renderInlineValue(node: AstValue, ctx: InlineCtx, depth: number): void 
       ctx.out += 'null';
       return;
     case 'object': {
-      if (node.properties.length === 0) {
+      const pad = ctx.indent.repeat(depth + 1);
+      if (node.properties.length === 0 && node.innerComments.length === 0) {
         ctx.out += '{}';
         return;
       }
-      const inline = inlineObject(node, ctx);
-      if (inline.length <= ctx.maxInlineWidth) {
-        ctx.out += inline;
-        return;
-      }
-      const joined = joinedObjectChildren(node, ctx);
-      if (joined.length > 0 && joined.length <= ctx.maxInlineWidth) {
-        ctx.out += '{\n' + ctx.indent.repeat(depth + 1) + joined + '\n' + ctx.indent.repeat(depth) + '}';
-        return;
+      if (!subtreeHasComments(node)) {
+        const inline = inlineObject(node, ctx);
+        if (inline.length <= ctx.maxInlineWidth) {
+          ctx.out += inline;
+          return;
+        }
+        const joined = joinedObjectChildren(node, ctx);
+        if (joined.length > 0 && joined.length <= ctx.maxInlineWidth) {
+          ctx.out += '{\n' + pad + joined + '\n' + ctx.indent.repeat(depth) + '}';
+          return;
+        }
       }
       // wrapper_multi
       ctx.out += '{';
-      const props = sortPropsIf(node.properties, ctx.sortKeys);
-      for (const prop of props) {
-        ctx.out += '\n' + ctx.indent.repeat(depth + 1) + serializeKey(prop.key.value) + ' = ';
-        renderInlineValue(prop.value, ctx, depth + 1);
+      for (const prop of sortedProps(node.properties, ctx.sortKeys)) {
+        emitPropertyLine(prop, ctx, pad, (v) => renderInlineValue(v, ctx, depth + 1));
       }
+      emitOwnLineComments(node.innerComments, ctx, pad);
       ctx.out += '\n' + ctx.indent.repeat(depth) + '}';
       return;
     }
     case 'array': {
-      if (node.elements.length === 0) {
+      const pad = ctx.indent.repeat(depth + 1);
+      if (node.elements.length === 0 && node.innerComments.length === 0) {
         ctx.out += '[]';
         return;
       }
-      const inline = inlineArray(node, ctx);
-      if (inline.length <= ctx.maxInlineWidth) {
-        ctx.out += inline;
-        return;
-      }
-      const joined = joinedArrayChildren(node, ctx);
-      if (joined.length > 0 && joined.length <= ctx.maxInlineWidth) {
-        ctx.out += '[\n' + ctx.indent.repeat(depth + 1) + joined + '\n' + ctx.indent.repeat(depth) + ']';
-        return;
+      if (!subtreeHasComments(node)) {
+        const inline = inlineArray(node, ctx);
+        if (inline.length <= ctx.maxInlineWidth) {
+          ctx.out += inline;
+          return;
+        }
+        const joined = joinedArrayChildren(node, ctx);
+        if (joined.length > 0 && joined.length <= ctx.maxInlineWidth) {
+          ctx.out += '[\n' + pad + joined + '\n' + ctx.indent.repeat(depth) + ']';
+          return;
+        }
       }
       // wrapper_multi
       ctx.out += '[';
       for (const el of node.elements) {
-        ctx.out += '\n' + ctx.indent.repeat(depth + 1);
+        emitOwnLineComments(el.leadingComments, ctx, pad);
+        ctx.out += '\n' + pad;
         renderInlineValue(el, ctx, depth + 1);
+        emitInlineTrailingComments(el.trailingComments, ctx);
       }
+      emitOwnLineComments(node.innerComments, ctx, pad);
       ctx.out += '\n' + ctx.indent.repeat(depth) + ']';
       return;
     }
   }
 }
 
-function sortPropsIf(props: AstProperty[], sortKeys: boolean): AstProperty[] {
-  return sortKeys
-    ? [...props].sort((a, b) => a.key.value.localeCompare(b.key.value))
-    : props;
+/** True if the node, or anything inside it, carries a comment. */
+function subtreeHasComments(node: AstValue | AstProperty | AstKey): boolean {
+  if (node.leadingComments.length > 0 || node.trailingComments.length > 0) {
+    return true;
+  }
+  switch (node.kind) {
+    case 'object':
+      return node.innerComments.length > 0 || node.properties.some(subtreeHasComments);
+    case 'array':
+      return node.innerComments.length > 0 || node.elements.some(subtreeHasComments);
+    case 'property':
+      return subtreeHasComments(node.key) || subtreeHasComments(node.value);
+    default:
+      return false;
+  }
 }
 
 /** Single-line rendering of an object including outer braces. */
 function inlineObject(obj: AstObject, ctx: InlineCtx): string {
-  const props = sortPropsIf(obj.properties, ctx.sortKeys);
+  const props = sortedProps(obj.properties, ctx.sortKeys);
   let s = '{ ';
   let first = true;
   for (const prop of props) {
@@ -775,7 +744,7 @@ function inlineValueStr(node: AstValue, ctx: InlineCtx): string {
 }
 
 function joinedObjectChildren(obj: AstObject, ctx: InlineCtx): string {
-  const props = sortPropsIf(obj.properties, ctx.sortKeys);
+  const props = sortedProps(obj.properties, ctx.sortKeys);
   let s = '';
   let first = true;
   for (const prop of props) {

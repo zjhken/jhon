@@ -712,6 +712,122 @@ a = 1`;
     const out = serializeAstPretty(doc);
     expect(out).toContain('// end of file');
   });
+
+  // ---- inline-short mode (maxInlineWidth > 0) — the VSCode formatter default ----
+
+  test('inline mode preserves comments at every position', () => {
+    const input = [
+      '// App configuration',
+      'name = "my-app"  // display name',
+      'version = 2',
+      '/* network */',
+      'server = {',
+      '  host = "localhost"',
+      '  port = 8080  // http',
+      '  tls = { enabled = false }',
+      '}',
+      'tags = [ "a", "b" ]',
+      'features = [',
+      '  "auth", // must stay',
+      '  "logging"',
+      ']',
+      '// end',
+    ].join('\n');
+    const opts = { indent: '\t', maxInlineWidth: 44 };
+    const out = serializeAstPretty(parseAst(input), opts);
+    expect(out).toBe(
+      [
+        '// App configuration',
+        'name = "my-app" // display name',
+        'version = 2',
+        '/* network */',
+        'server = {',
+        '\thost = "localhost"',
+        '\tport = 8080 // http',
+        '\ttls = { enabled = false }',
+        '}',
+        'tags = [ "a", "b" ]',
+        'features = [',
+        '\t"auth" // must stay',
+        '\t"logging"',
+        ']',
+        '// end',
+      ].join('\n')
+    );
+    expect(serializeAstPretty(parseAst(out), opts)).toBe(out);
+  });
+
+  test('inline mode: a short container holding a comment expands', () => {
+    const input = `server = { host = "localhost" /* h */, port = 8080 }`;
+    const out = serializeAstPretty(parseAst(input), { indent: '\t', maxInlineWidth: 44 });
+    expect(out).toBe('server = {\n\thost = "localhost" /* h */\n\tport = 8080\n}');
+  });
+
+  test('inline mode: comments-only input keeps its comments', () => {
+    const out = serializeAstPretty(parseAst(`// only\n/* comments */`), {
+      indent: '\t',
+      maxInlineWidth: 44,
+    });
+    expect(out).toBe('// only\n/* comments */');
+  });
+
+  test('inline mode: top-level array comments survive', () => {
+    const input = `// head\n1, // one\n// mid\n2\n// tail`;
+    const opts = { indent: '\t', maxInlineWidth: 44 };
+    const out = serializeAstPretty(parseAst(input), opts);
+    expect(out).toBe('// head\n1 // one\n// mid\n2\n// tail');
+    expect(serializeAstPretty(parseAst(out), opts)).toBe(out);
+  });
+
+  // ---- comments around `=` ----
+
+  test('comment between key and equals is attached once', () => {
+    // The object/array mode probe used to leave a duplicate comment token
+    // behind, producing `key /* hi */ /* hi */ = 1`.
+    const doc = parseAst(`key /* hi */ = 1`);
+    const prop = (doc.body as { properties: Array<{ key: { trailingComments: unknown[] } }> }).properties[0];
+    expect(prop.key.trailingComments.length).toBe(1);
+    expect(serializeAstPretty(doc, { maxInlineWidth: 44 })).toBe('key /* hi */ = 1');
+    expect(serializeAstPretty(doc)).toBe('key /* hi */ = 1');
+  });
+
+  test('line comment between key and equals moves to end of line', () => {
+    // Inlining `// lc` before `=` would comment out the value.
+    for (const opts of [{ maxInlineWidth: 44 }, {}]) {
+      const out = serializeAstPretty(parseAst(`key // lc\n= 1`), opts);
+      expect(out).toBe('key = 1 // lc');
+      expect(parse(out)).toEqual({ key: 1 });
+      expect(serializeAstPretty(parseAst(out), opts)).toBe(out);
+    }
+  });
+
+  test('comment between equals and value moves above the property', () => {
+    for (const opts of [{ maxInlineWidth: 44 }, {}]) {
+      const out = serializeAstPretty(parseAst(`a = 0\nkey =\n  // explain\n  1`), opts);
+      expect(out).toBe('a = 0\n// explain\nkey = 1');
+      expect(serializeAstPretty(parseAst(out), opts)).toBe(out);
+    }
+  });
+
+  // ---- compact mode ----
+
+  test('compact mode keeps comments around key and equals', () => {
+    const out = serializeAstCompact(parseAst(`key /* hi */ = 1`));
+    expect(out).toBe('key /* hi */ =1');
+  });
+
+  test('compact mode keeps comments between properties and at EOF', () => {
+    const input = `a = 1\n// about b\nb = 2\n// eof`;
+    const out = serializeAstCompact(parseAst(input));
+    expect(out).toBe('a=1 /* about b*/,b=2 /* eof*/');
+    expect(serializeAstCompact(parseAst(out))).toBe(out);
+  });
+
+  test('compact mode keeps comments in empty containers', () => {
+    const out = serializeAstCompact(parseAst(`obj = { /* lonely */ }`));
+    expect(out).toBe('obj={ /* lonely */ }');
+    expect(parse(out)).toEqual({ obj: {} });
+  });
 });
 
 // ============================================================================
