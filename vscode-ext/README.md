@@ -241,11 +241,11 @@ each release, so the steps below are only the account and CLI workflow.
 vsce package
 ```
 
-Produces `JHON-lang-support-<version>.vsix` in the extension root. Install it from VS Code
+Produces `jhon-syntax-highlight-<version>.vsix` in the extension root. Install it from VS Code
 via the Extensions view → "..." → *Install from VSIX…*, or:
 
 ```shell
-code --install-extension JHON-lang-support-<version>.vsix
+code --install-extension jhon-syntax-highlight-<version>.vsix
 ```
 
 ### Publish

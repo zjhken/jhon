@@ -1,5 +1,5 @@
 {
-  "name": "JHON-lang-support",
+  "name": "jhon-syntax-highlight",
   "displayName": "JHON (JinHui's Object Notation) Language Support.",
   "description": "Syntax highlighting, formatting, and diagnostics for JHON (JinHui's Object Notation)",
   "version": "2.1.2",
