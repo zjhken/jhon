@@ -1,0 +1,69 @@
+name: JHON tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [golang, java, python, rust, typescript, vscode-ext, zig]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        if: matrix.suite == 'golang'
+        with:
+          go-version-file: golang/go.mod
+          cache: false
+      - uses: actions/setup-java@v4
+        if: matrix.suite == 'java'
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v5
+        if: matrix.suite == 'python'
+        with:
+          python-version-file: python/.python-version
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.suite == 'typescript' || matrix.suite == 'vscode-ext'
+        with:
+          bun-version: 1.4.2
+
+      - if: matrix.suite == 'golang'
+        working-directory: golang
+        run: go test ./...
+      - if: matrix.suite == 'java'
+        working-directory: java
+        run: mvn -B test
+      - if: matrix.suite == 'python'
+        working-directory: python
+        run: |
+          python -m pip install uv
+          uv run --locked pytest
+      - if: matrix.suite == 'rust'
+        working-directory: rust
+        run: cargo test --locked
+      - if: matrix.suite == 'typescript' || matrix.suite == 'vscode-ext'
+        working-directory: typescript
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun test
+      - if: matrix.suite == 'vscode-ext'
+        working-directory: vscode-ext
+        run: |
+          bun install --frozen-lockfile
+          bun test
+      - if: matrix.suite == 'zig'
+        working-directory: zig
+        run: |
+          archive=zig-x86_64-linux-0.17.1
+          curl --fail --show-error --silent --location "https://ziglang.org/download/0.17.1/${archive}.tar.xz" |
+            tar -xJ -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$archive/zig" build test

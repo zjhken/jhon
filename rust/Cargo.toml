@@ -4,6 +4,8 @@ description = "JinHui's Object Notation language, basically it's design for conf
 version = "2.1.2"
 edition = "2024"
 license = "MIT"
+# The shared test reads fixtures from the monorepo checkout.
+exclude = ["tests/shared.rs"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

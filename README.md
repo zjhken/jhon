@@ -2,7 +2,7 @@
 
 **JHON (JinHui's Object Notation)** is a configuration language that uses a clean `key=value` syntax with full JSON data-model compatibility, plus comments, raw strings, and flexible separators. See [`SPEC.md`](./SPEC.md) for the canonical language specification.
 
-The Rust impl at [`rust/`](./rust/) is the spec reference; the other four implementations (Go, Java, Python, TypeScript) mirror its behavior.
+The [language specification](./SPEC.md) defines JHON. Rust, Go, Java, Python, TypeScript, and Zig run the same [parser conformance cases](./tests/README.md).
 
 ## Features
 
@@ -24,6 +24,7 @@ The Rust impl at [`rust/`](./rust/) is the spec reference; the other four implem
 | [`java/`](./java/) | Java 21 | `dev.jhon:jhon` (Maven) |
 | [`python/`](./python/) | Python 3.12 | `jhon` on PyPI |
 | [`typescript/`](./typescript/) | TypeScript 5 / ES2022 | `@zjhken/jhon` on npm (v2.1.0) |
+| [`zig/`](./zig/) | Zig 0.17.1 | JHON parser and serializer |
 | [`vscode-ext/`](./vscode-ext/) | TypeScript | `JHON Language Support` on the VSCode Marketplace |
 
 ## Quick start (TypeScript)

@@ -21,6 +21,6 @@ dev-dependencies = ["pytest>=7.0.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["."]
-python_files = ["tests_jhon.py"]
+python_files = ["tests_jhon.py", "test_shared.py"]
 pythonpath = ["."]
 addopts = "-v"
